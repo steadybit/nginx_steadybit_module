@@ -1,7 +1,12 @@
 name: ghcr-cleanup
 
 on:
-  workflow_dispatch: { }
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        type: boolean
+        default: true
+        description: if true, no images will be deleted
   schedule:
     - cron: "0 8 * * 1"
 
@@ -9,21 +14,25 @@ jobs:
   ghcr-cleanup:
     name: Delete old container images
     runs-on: ubuntu-latest
+    # The packages are pushed by this repository's own builds, which gives its workflow
+    # token admin access to them. No personal token is needed to delete old versions.
+    permissions:
+      packages: write
     strategy:
       matrix:
         container: [ingress-nginx-controller-with-steadybit-module, nginx-ingress-with-steadybit-module]
     steps:
-      - uses: vlaurin/action-ghcr-prune@v0.5.0
+      - name: Delete old images
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
-          token: ${{ secrets.GHCR_CLEANUP_PAT }}
-          organization: steadybit
-          container: ${{ matrix.container }}
-          keep-younger-than: 30
-          keep-last: 10
-          keep-tags: |
-            develop
-            main
-            latest
-          keep-tags-regexes: "^v?(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$" #all semver
-          prune-tags-regexes: "^[a-f0-9]{40}$" #all commit hashes
-          prune-untagged: true
+          token: ${{ github.token }}
+          owner: ${{ github.repository_owner }}
+          package: ${{ matrix.container }}
+          dry-run: ${{ github.event.inputs['dry-run'] || false }}
+          use-regex: true
+          # The builds overwrite a fixed set of tags (main-*, vX.Y.Z-*), so what piles up is
+          # the untagged versions they leave behind. Branch and release tags are never deleted.
+          exclude-tags: '^(main|develop|latest|v?\d+\.\d+\.\d+)([-+.0-9A-Za-z]*)$'
+          older-than: 30 days
+          keep-n-untagged: 10
+          validate: true
